@@ -8,7 +8,7 @@
 
 <title>Protobuf Visualizer: Specification Visualization &amp; Structure Visualization</title>
 
-<meta name="description" content="Free online protobuf visualizer with a live .proto editor: specification visualization and structure visualization as an interactive D3 graph. Type or paste a .proto file to see messages, fields, enums, oneof groups, reserved fields, field options and services as an interactive diagram. No login, no install.">
+<meta name="description" content="Free online protobuf visualizer with a live .proto editor: specification visualization and structure visualization as an interactive D3 graph. Type or paste a .proto file to see messages, fields, enums, oneof groups, reserved fields, field options and services as an interactive diagram, and export Markdown documentation. No login, no install.">
 
 <meta name="keywords" content="protobuf specification visualization, protobuf structure visualization, protobuf schema visualizer, protobuf visualization, proto3 schema diagram, protobuf message diagram, grpc schema visualizer, protocol buffers visualizer, protobuf viewer online, proto file visualizer">
 
@@ -772,7 +772,7 @@ footer p {
   "operatingSystem": "Web",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "description": "Free online protobuf specification visualization and structure visualization tool. Paste your .proto file to generate an interactive diagram of messages, fields, enums, oneof groups, reserved fields, field options, and service definitions. No login, no install, no account required.",
-  "featureList": "Protobuf specification visualization, protobuf structure visualization, proto3 message diagram, enum visualization, oneof group visualization, reserved field detection, field option display, package and import display, inline documentation from comments, service and RPC mapping, field type detection, message relationship mapping"
+  "featureList": "Protobuf specification visualization, protobuf structure visualization, proto3 message diagram, enum visualization, oneof group visualization, reserved field detection, field option display, package and import display, inline documentation from comments, Markdown documentation export, service and RPC mapping, field type detection, message relationship mapping"
 }
 </script>
 
@@ -885,7 +885,7 @@ footer p {
       </div>
       <div class="tool-viz-side">
         <div class="viz-label">
-          <span class="view-toggle"><span>// Schema</span><button class="vt-btn on" id="btnGraph" onclick="setView('graph')">Graph</button><button class="vt-btn" id="btnCards" onclick="setView('cards')">Cards</button><button class="vt-btn" onclick="exportSvg()">Export SVG</button></span>
+          <span class="view-toggle"><span>// Schema</span><button class="vt-btn on" id="btnGraph" onclick="setView('graph')">Graph</button><button class="vt-btn" id="btnCards" onclick="setView('cards')">Cards</button><button class="vt-btn" onclick="exportSvg()">Export SVG</button><button class="vt-btn" onclick="exportDocs()">Docs (.md)</button></span>
           <span id="vizCount" style="font-family:var(--mono);font-size:10px;color:var(--text-dim);"></span>
         </div>
         <div id="graphArea"><div class="viz-empty" id="graphEmpty" style="position:absolute;inset:0;"><span class="viz-empty-icon">&#11041;</span><span>Type or paste a .proto file<br>the graph updates live</span></div><svg id="graphSvg"></svg><div class="g-hint">drag nodes &middot; scroll to zoom &middot; double-click to unpin &middot; cyan message / purple enum / green service</div></div>
@@ -973,6 +973,35 @@ footer p {
       <p><strong>Can I visualize multiple .proto files at once?</strong><br>
       Not in the current version — this tool handles a single .proto file per session. For multi-file schemas with imports, paste the relevant messages from the imported files into a single input. Full multi-file import resolution would require a server-side compilation step. For that use case, the <code>protoc</code> compiler with <code>--descriptor_set_out</code> and a tool like <code>proto-gen-md-diagrams</code> is more appropriate.</p>
     </div>
+  </section>
+
+  <hr class="divider">
+
+  <section class="content-section">
+    <span class="section-eyebrow">// Documentation</span>
+    <h3>Generate Documentation from Your .proto File</h3>
+    <p>Looking for protobuf documentation tools that do not need a <code>protoc</code> plugin? Paste your schema and click <strong>Docs (.md)</strong> to download a Markdown reference: every message with a field table (number, name, type, options), oneof groups, reserved ranges, enums, and service RPCs with their request and response types.</p>
+    <p>Comments written above a message, or at the end of a field line, become the descriptions in the document, so documenting the schema inside the .proto file is enough. The Markdown drops straight into a README, wiki, or docs site, and runs entirely in your browser.</p>
+  </section>
+
+  <hr class="divider">
+
+  <section class="content-section">
+    <span class="section-eyebrow">// Schema design</span>
+    <h3>Protobuf Schema Design and Data Modeling Tips</h3>
+    <div class="dense-block">
+      <p><strong>Keep frequent fields in numbers 1-15.</strong><br>
+      Field numbers 1 to 15 take one byte of tag on the wire; 16 to 2047 take two. Give the lowest numbers to fields that are set in most messages.</p>
+      <p><strong>Never reuse a field number.</strong><br>
+      When you remove a field, mark its number (and name) as <code>reserved</code> so nobody reuses it by accident. The reserved list appears at the bottom of each message in the diagram.</p>
+      <p><strong>Start every proto3 enum with a zero value.</strong><br>
+      The first enum value must be zero in proto3 and acts as the default, so use a neutral name such as <code>UNSPECIFIED</code>.</p>
+      <p><strong>Use oneof for mutually exclusive fields.</strong><br>
+      If only one of several fields can be set, model it as a <code>oneof</code> instead of validating it in code.</p>
+      <p><strong>Use the graph while modeling the structure.</strong><br>
+      Messages with many incoming arrows are shared types, so changing them affects many others. Edit the schema on the left and the graph updates as you type.</p>
+    </div>
+    <p style="margin-top:16px">Already use protobufpal? It describes itself as a tool for encoding, decoding, and validating protobuf messages. This page covers a different job: visualizing and documenting the schema itself. They work well side by side.</p>
   </section>
 
   <hr class="divider">
@@ -1371,6 +1400,8 @@ function runParse(input) {
   html += '</div>';
   vizArea.innerHTML = html;
   lastModel = { messages: messages, enums: enums, services: services };
+  lastDocs = docByPath;
+  lastInfo = schemaInfo;
   renderGraph();
 
   const totalFields = messages.reduce((s, m) => s + m.fields.length, 0);
@@ -1513,6 +1544,69 @@ function renderGraph() {
     });
     node$.attr('transform', function (d) { return 'translate(' + d.x + ',' + d.y + ')'; });
   });
+}
+
+var lastDocs = {};
+var lastInfo = { pkg: null, imports: [] };
+
+function mdCell(s) { return String(s || '').replace(/\|/g, '\\|').replace(/\n/g, ' '); }
+
+function buildMarkdown() {
+  var m = lastModel, o = [], i, j, k, f, msg, en, svc, d, notes;
+  o.push('# ' + (lastInfo.pkg || 'Protobuf schema') + ' reference', '');
+  if (lastInfo.imports.length) o.push('Imports: ' + lastInfo.imports.join(', '), '');
+  if (m.messages.length) o.push('## Messages', '');
+  for (i = 0; i < m.messages.length; i++) {
+    msg = m.messages[i];
+    o.push('### ' + msg.name, '');
+    d = lastDocs['message:' + msg.name];
+    if (d) o.push(d, '');
+    o.push('| # | Field | Type | Notes |', '|---|-------|------|-------|');
+    for (j = 0; j < msg.fields.length; j++) {
+      f = msg.fields[j];
+      notes = [];
+      if (f.label) notes.push(f.label);
+      if (f.oneofGroup) notes.push('oneof ' + f.oneofGroup);
+      if (f.options) notes.push('[' + f.options + ']');
+      d = lastDocs['field:' + msg.name + '.' + f.name];
+      if (d) notes.push(d);
+      o.push('| ' + f.number + ' | ' + f.name + ' | ' + mdCell(f.type) + ' | ' + mdCell(notes.join('; ')) + ' |');
+    }
+    o.push('');
+    for (k = 0; k < msg.reservedList.length; k++) o.push('Reserved: ' + msg.reservedList[k], '');
+  }
+  if (m.enums.length) o.push('## Enums', '');
+  for (i = 0; i < m.enums.length; i++) {
+    en = m.enums[i];
+    o.push('### ' + en.name, '');
+    d = lastDocs['enum:' + en.name];
+    if (d) o.push(d, '');
+    o.push('| Value | Name |', '|-------|------|');
+    for (j = 0; j < en.values.length; j++) o.push('| ' + en.values[j].number + ' | ' + en.values[j].name + ' |');
+    o.push('');
+  }
+  if (m.services.length) o.push('## Services', '');
+  for (i = 0; i < m.services.length; i++) {
+    svc = m.services[i];
+    o.push('### ' + svc.name, '');
+    d = lastDocs['service:' + svc.name];
+    if (d) o.push(d, '');
+    o.push('| RPC | Request | Response |', '|-----|---------|----------|');
+    for (j = 0; j < svc.rpcs.length; j++) o.push('| ' + svc.rpcs[j].name + ' | ' + mdCell(svc.rpcs[j].input) + ' | ' + mdCell(svc.rpcs[j].output) + ' |');
+    o.push('');
+  }
+  return o.join('\n');
+}
+
+function exportDocs() {
+  if (!lastModel) return;
+  var blob = new Blob([buildMarkdown()], { type: 'text/markdown' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'protobuf-docs.md';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }
 
 function exportSvg() {
